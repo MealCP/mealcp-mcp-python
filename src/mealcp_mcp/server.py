@@ -17,6 +17,7 @@ from mealcp_mcp.param_types import (
     CategoryToken,
     CountryCode,
     FreeToken,
+    QueryText,
     SlugValue,
     SortOrder,
 )
@@ -39,7 +40,7 @@ def _tool_error(resp: httpx.Response) -> ToolError:
 
 @mcp.tool()
 def search_products(
-    q: str = "",
+    q: QueryText,
     country: CountryCode | None = None,
     retailer: SlugValue | None = None,
     chain: SlugValue | None = None,
@@ -60,8 +61,9 @@ def search_products(
     a URL, plus facet counts for retailers, brands and countries.
 
     Args:
-        q: Free-text query (e.g. "potatoes", "krumpli"). Empty returns all,
-            sorted by ``sort`` or recency.
+        q: Free-text query (e.g. "potatoes", "krumpli"); required, at least
+            2 characters. To enumerate the catalog without a query, the API
+            exposes ``GET /v1/products``.
         country: ISO 3166-1 alpha-2 country code (e.g. HU, FR).
         retailer: Retailer slug (e.g. tesco-hu, auchan-fr).
         chain: Chain slug (e.g. tesco, auchan).

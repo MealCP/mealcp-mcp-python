@@ -96,7 +96,7 @@ def test_tool_accepts_leaf_category_slash_token(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr("mealcp_mcp.server.httpx.get", _spy_get)
     from mealcp_mcp.server import mcp, search_products
 
-    search_products(category="cheese/blue")
+    search_products(q="cheese", category="cheese/blue")
     assert captured["params"]["category"] == "cheese/blue"
 
     schema = mcp._tool_manager._tools["search_products"].parameters
@@ -119,8 +119,26 @@ def test_tool_omits_unset_params(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("mealcp_mcp.server.httpx.get", _spy_get)
     from mealcp_mcp.server import search_products
 
-    search_products()
-    assert captured["params"] == {"q": "", "page": 1, "page_size": 24}
+    # q is required at the Python level too (direct calls bypass MCP
+    # validation, so the signature itself must not default it).
+    with pytest.raises(TypeError, match="missing 1 required positional argument"):
+        search_products()
+
+    search_products(q="potatoes")
+    assert captured["params"] == {"q": "potatoes", "page": 1, "page_size": 24}
+
+
+def test_tool_schema_requires_q_with_min_length() -> None:
+    """The advertised schema must match the API contract: q is required.
+
+    The API 422s missing/short queries (min_length=2) — the tool schema must
+    not advertise a defaultable empty-string browse mode the API rejects.
+    """
+    from mealcp_mcp.server import mcp
+
+    schema = mcp._tool_manager._tools["search_products"].parameters
+    assert "q" in schema["required"]
+    assert schema["properties"]["q"]["minLength"] == 2
 
 
 def test_tool_raises_tool_error_when_api_unavailable(

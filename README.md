@@ -7,7 +7,8 @@ Exposes two tools over the MealCP public API:
 
 - **`search_products`** — search the grocery product catalog by keyword with
   faceted filtering (country, retailer, chain, brand, tag, category, city,
-  price range, sort, pagination).
+  price range, sort, pagination). Requires a free-text query of at least
+  2 characters.
 - **`get_price_history`** — aggregated price-history stats (min/max/avg/first/
   last, net change) for one product over a date range.
 

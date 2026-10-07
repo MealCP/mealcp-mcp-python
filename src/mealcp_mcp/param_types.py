@@ -11,6 +11,10 @@ from typing import Annotated, Literal
 
 from pydantic import StringConstraints
 
+# Mirrors the API's required search `q` (its 422: "Free-text query, at least
+# 2 characters") — empty or 1-character queries are rejected server-side;
+# GET /v1/products is the catalog-enumeration path.
+QueryText = Annotated[str, StringConstraints(min_length=2)]
 CountryCode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$", min_length=2, max_length=2)]
 SlugValue = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$", max_length=128)]
 FreeToken = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9 _-]+$", max_length=128)]
@@ -30,4 +34,4 @@ SortOrder = Literal[
     "unit_price_desc",
 ]
 
-__all__ = ["CategoryToken", "CountryCode", "FreeToken", "SlugValue", "SortOrder"]
+__all__ = ["CategoryToken", "CountryCode", "FreeToken", "QueryText", "SlugValue", "SortOrder"]
