@@ -22,9 +22,9 @@
 
 - The vendored OpenAPI spec was refreshed from backend revision
   `6022b86539cde5cdc3e4b50dd2b62ced038fc522` and the models were regenerated.
-- Generated price-observation and product-list responses also replace legacy
-  pagination with `limit` and `next_cursor`. New basket/store models and fields
-  are included, among them required `MeResponse.plan` and optional store
-  scoping fields.
+- Generated price-observation responses also replace legacy pagination with
+  `limit` and `next_cursor`. Product-list, basket, and store models are new in
+  the refreshed spec, along with fields including required `MeResponse.plan`
+  and optional store scoping fields.
 - The `get_price_history` tool arguments and behavior are unchanged;
   `PriceHistoryResponse` gains optional `store_id` and `store_name` fields.
