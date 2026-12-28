@@ -16,8 +16,11 @@ from mealcp_mcp.models import PriceHistoryResponse, SearchResponse
 from mealcp_mcp.param_types import (
     CategoryToken,
     CountryCode,
+    CursorToken,
     FreeToken,
     QueryText,
+    SearchLimit,
+    SearchWindow,
     SlugValue,
     SortOrder,
 )
@@ -52,8 +55,9 @@ def search_products(
     min_price: float | None = None,
     max_price: float | None = None,
     sort: SortOrder | None = None,
-    page: int = 1,
-    page_size: int = 24,
+    limit: SearchLimit = 24,
+    window: SearchWindow = 100,
+    cursor: CursorToken | None = None,
 ) -> SearchResponse:
     """Search the grocery product catalog by keyword with faceted filtering.
 
@@ -77,36 +81,45 @@ def search_products(
         max_price: Maximum latest price (inclusive).
         sort: Stable sort token: relevance, newest, oldest, price_asc,
             price_desc, unit_price_asc, unit_price_desc.
-        page: 1-indexed result page.
-        page_size: Hits per page (1-100).
+        limit: Hits per response (1-100); defaults to 24. This is the only
+            search-walk setting that may change mid-walk.
+        window: Prepaid materialized rows (1-500); defaults to 100. Repeat the
+            original value on every continuation: omitting it resets the window
+            to 100 and breaks walks created with another size.
+        cursor: Opaque ``next_cursor`` from the previous response; omit to start
+            a new walk. On continuations, repeat the original q, every filter,
+            sort, and window; only limit may change.
 
     Returns:
-        A structured search response.
+        A structured search response. ``next_cursor=None`` means no prepaid rows
+        remain, not necessarily global match exhaustion when the original match
+        count equals the window.
 
     Raises:
         mcp.server.mcpserver.exceptions.ToolError: If the search API is
             unavailable; the message starts with the API's stable error token.
     """
     params: dict[str, str | int | float] = {
-        k: v
-        for k, v in {
-            "q": q,
-            "country": country,
-            "retailer": retailer,
-            "chain": chain,
-            "brand": brand,
-            "tag": tag,
-            "category": category,
-            "city": city,
-            "currency": currency,
-            "min_price": min_price,
-            "max_price": max_price,
-            "sort": sort,
-            "page": page,
-            "page_size": page_size,
-        }.items()
-        if v is not None
+        "q": q,
+        "limit": limit,
+        "window": window,
     }
+    optional_params: dict[str, str | int | float | None] = {
+        "country": country,
+        "retailer": retailer,
+        "chain": chain,
+        "brand": brand,
+        "tag": tag,
+        "category": category,
+        "city": city,
+        "currency": currency,
+        "min_price": min_price,
+        "max_price": max_price,
+        "sort": sort,
+    }
+    params.update({k: v for k, v in optional_params.items() if v is not None})
+    if cursor is not None:
+        params["cursor"] = cursor
     settings = get_settings()
     headers = {"X-API-Key": settings.api_key} if settings.api_key else None
     try:

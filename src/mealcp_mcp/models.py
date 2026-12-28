@@ -10,6 +10,69 @@ from typing import Any
 from pydantic import BaseModel, Field, conint, constr
 
 
+class BasketItem(BaseModel):
+    gtin: constr(pattern=r'^[0-9]{8,14}$') | None = Field(
+        None,
+        description='Raw GS1 GTIN (GTIN-8/12/13/14 digits) — the scan-pantry key.',
+        title='Gtin',
+    )
+    product_id: constr(pattern=r'^rp_[0-9a-f]{32}$') | None = Field(
+        None,
+        description='Opaque product id (``rp_`` token) — the primary item key.',
+        title='Product Id',
+    )
+    qty: conint(ge=1, le=99) | None = Field(
+        1, description='Line quantity. Default 1.', title='Qty'
+    )
+
+
+class BasketItemRef(BaseModel):
+    gtin: str | None = Field(None, title='Gtin')
+    product_id: str | None = Field(None, title='Product Id')
+    qty: int | None = Field(1, title='Qty')
+
+
+class BasketLine(BaseModel):
+    gtin: str | None = Field(None, title='Gtin')
+    name: str | None = Field(None, title='Name')
+    observed_at: str = Field(..., title='Observed At')
+    price: float = Field(..., title='Price')
+    product_id: str = Field(..., title='Product Id')
+    qty: int = Field(..., title='Qty')
+    unit_price: float | None = Field(None, title='Unit Price')
+    unit_price_uom: str | None = Field(None, title='Unit Price Uom')
+
+
+class BasketQuoteRequest(BaseModel):
+    items: list[BasketItem] = Field(
+        ...,
+        description='Basket lines, keyed by product_id or gtin.',
+        max_length=100,
+        min_length=1,
+        title='Items',
+    )
+    store_id: constr(pattern=r'^st_[0-9a-f]{32}$') = Field(
+        ..., description='The store to quote, by ``st_`` token.', title='Store Id'
+    )
+
+
+class BasketQuoteResponse(BaseModel):
+    city: str | None = Field(None, title='City')
+    currency: str | None = Field(None, title='Currency')
+    items_found: int = Field(..., title='Items Found')
+    lines: list[BasketLine] | None = Field([], title='Lines', validate_default=True)
+    missing_items: list[BasketItemRef] | None = Field(
+        [], title='Missing Items', validate_default=True
+    )
+    retailer_slug: str = Field(..., title='Retailer Slug')
+    store_id: str = Field(..., title='Store Id')
+    store_name: str | None = Field(None, title='Store Name')
+    total: float = Field(..., title='Total')
+    unmatched_items: list[BasketItemRef] | None = Field(
+        [], title='Unmatched Items', validate_default=True
+    )
+
+
 class CategoryEntry(BaseModel):
     description: str | None = Field(None, title='Description')
     level: conint(ge=1, le=3) = Field(..., title='Level')
@@ -51,6 +114,7 @@ class MeResponse(BaseModel):
     email: str = Field(..., title='Email')
     monthly_credit_cap: int = Field(..., title='Monthly Credit Cap')
     name: str = Field(..., title='Name')
+    plan: str = Field(..., title='Plan')
     window_resets_at: str | None = Field(None, title='Window Resets At')
 
 
@@ -72,6 +136,16 @@ class PriceHistoryResponse(BaseModel):
     observation_count: int = Field(..., title='Observation Count')
     retailer_slug: str = Field(..., title='Retailer Slug')
     store_count: int | None = Field(None, title='Store Count')
+    store_id: str | None = Field(
+        None,
+        description='Echoed ``st_`` token when the request scoped stats to one store.',
+        title='Store Id',
+    )
+    store_name: str | None = Field(
+        None,
+        description='Name of the scoping store; ``None`` on pooled (default) requests.',
+        title='Store Name',
+    )
     to_date: date = Field(..., title='To Date')
 
 
@@ -88,14 +162,23 @@ class PriceObservation(BaseModel):
 
 class PriceObservationsResponse(BaseModel):
     brand: str | None = Field(None, title='Brand')
-    found: int = Field(..., title='Found')
     from_date: date = Field(..., title='From Date')
     id: str = Field(..., title='Id')
+    limit: int = Field(..., title='Limit')
     name: str = Field(..., title='Name')
+    next_cursor: str | None = Field(None, title='Next Cursor')
     observations: list[PriceObservation] = Field(..., title='Observations')
-    page: int = Field(..., title='Page')
-    page_size: int = Field(..., title='Page Size')
     retailer_slug: str = Field(..., title='Retailer Slug')
+    store_id: str | None = Field(
+        None,
+        description='Echoed ``st_`` token when the request scoped rows to one store.',
+        title='Store Id',
+    )
+    store_name: str | None = Field(
+        None,
+        description='Name of the scoping store; ``None`` on pooled (default) requests.',
+        title='Store Name',
+    )
     to_date: date = Field(..., title='To Date')
 
 
@@ -109,9 +192,21 @@ class SearchHit(BaseModel):
     id: str = Field(..., title='Id')
     image_url: str | None = Field(None, title='Image Url')
     latest_observed_at: str | None = Field(None, title='Latest Observed At')
-    latest_price: float | None = Field(None, title='Latest Price')
-    latest_unit_price: float | None = Field(None, title='Latest Unit Price')
-    latest_unit_price_uom: str | None = Field(None, title='Latest Unit Price Uom')
+    latest_price: float | None = Field(
+        None,
+        description='Cross-store floor: the cheapest latest offer across every store carrying the product — a "from" price. Exact for nationally priced retailers; possibly from a distant store where retailers price per location. For one store\'s real price, scope GET /v1/prices/{product_id} with store_id, or POST /v1/baskets/quote with store_id (per-line observed_at included).',  # noqa: E501
+        title='Latest Price',
+    )
+    latest_unit_price: float | None = Field(
+        None,
+        description='Price per canonical unit (kg, l, or piece), computed as latest_price divided by the pack size (quantity_value); falls back to the retailer-reported comparison price, basis-normalized, when the pack size is unknown.',  # noqa: E501
+        title='Latest Unit Price',
+    )
+    latest_unit_price_uom: str | None = Field(
+        None,
+        description='Unit latest_unit_price is stated in (kg, l, or piece).',
+        title='Latest Unit Price Uom',
+    )
     name: str = Field(..., title='Name')
     quantity_unit: str | None = Field(None, title='Quantity Unit')
     quantity_value: float | None = Field(None, title='Quantity Value')
@@ -119,6 +214,25 @@ class SearchHit(BaseModel):
     store_cities: list[str] | None = Field([], title='Store Cities')
     tags: list[str] | None = Field([], title='Tags')
     url: str | None = Field(None, title='Url')
+
+
+class StoreHit(BaseModel):
+    address: str | None = Field(None, title='Address')
+    chain_slug: str | None = Field(None, title='Chain Slug')
+    city: str | None = Field(None, title='City')
+    distance_km: float | None = Field(None, title='Distance Km')
+    id: str = Field(..., title='Id')
+    lat: float | None = Field(None, title='Lat')
+    lon: float | None = Field(None, title='Lon')
+    name: str | None = Field(None, title='Name')
+    postal_code: str | None = Field(None, title='Postal Code')
+    retailer_slug: str = Field(..., title='Retailer Slug')
+
+
+class StoresResponse(BaseModel):
+    limit: int = Field(..., title='Limit')
+    next_cursor: str | None = Field(None, title='Next Cursor')
+    stores: list[StoreHit] = Field(..., title='Stores')
 
 
 class TagType(Enum):
@@ -151,12 +265,17 @@ class FacetCount(BaseModel):
     field: str = Field(..., title='Field')
 
 
+class ProductsListResponse(BaseModel):
+    items: list[SearchHit] = Field(..., title='Items')
+    limit: int = Field(..., title='Limit')
+    next_cursor: str | None = Field(None, title='Next Cursor')
+
+
 class SearchResponse(BaseModel):
     facets: list[FacetCount] = Field(..., title='Facets')
-    found: int = Field(..., title='Found')
     hits: list[SearchHit] = Field(..., title='Hits')
-    page: int = Field(..., title='Page')
-    page_size: int = Field(..., title='Page Size')
+    limit: int = Field(..., title='Limit')
+    next_cursor: str | None = Field(None, title='Next Cursor')
     query: str = Field(..., title='Query')
 
 

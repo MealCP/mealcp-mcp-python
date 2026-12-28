@@ -1,6 +1,298 @@
 {
   "components": {
     "schemas": {
+      "BasketItem": {
+        "description": "One basket line, keyed by exactly one of ``product_id`` / ``gtin``.\n\n``product_id`` (an ``rp_`` token from search or the products surface)\nresolves only within its own retailer \u2014 quote it at that retailer's\nstores. ``gtin`` items (scan-pantry flows) resolve in the quoted store's\nretailer. Carrying both keys \u2014 or neither \u2014 is a semantic ``400``, not a\nvalidation error: the shape is valid, the intent is ambiguous.",
+        "examples": [
+          {
+            "product_id": "rp_01a0144a41fc7fcba462fffa45cd23a1",
+            "qty": 2
+          },
+          {
+            "gtin": "01234567890128",
+            "qty": 1
+          }
+        ],
+        "properties": {
+          "gtin": {
+            "description": "Raw GS1 GTIN (GTIN-8/12/13/14 digits) \u2014 the scan-pantry key.",
+            "pattern": "^[0-9]{8,14}$",
+            "title": "Gtin",
+            "type": "string"
+          },
+          "product_id": {
+            "description": "Opaque product id (``rp_`` token) \u2014 the primary item key.",
+            "pattern": "^rp_[0-9a-f]{32}$",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "qty": {
+            "default": 1,
+            "description": "Line quantity. Default 1.",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Qty",
+            "type": "integer"
+          }
+        },
+        "title": "BasketItem",
+        "type": "object"
+      },
+      "BasketItemRef": {
+        "description": "Echo of a request item that was not priced (unmatched or missing).\n\nThe key echo matches the request verbatim, so the client can map the miss\nback to its basket without guessing.",
+        "properties": {
+          "gtin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gtin"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "qty": {
+            "default": 1,
+            "title": "Qty",
+            "type": "integer"
+          }
+        },
+        "title": "BasketItemRef",
+        "type": "object"
+      },
+      "BasketLine": {
+        "description": "One priced line: the cheapest current offer the item resolved to.\n\n``observed_at`` is the offer's timestamp \u2014 staleness is always visible;\na quoted price is not a stocked item (availability is out of scope).",
+        "properties": {
+          "gtin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gtin"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "product_id": {
+            "title": "Product Id",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "integer"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          },
+          "unit_price_uom": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price Uom"
+          }
+        },
+        "required": [
+          "product_id",
+          "qty",
+          "price",
+          "observed_at"
+        ],
+        "title": "BasketLine",
+        "type": "object"
+      },
+      "BasketQuoteRequest": {
+        "description": "Quote a basket at one specific store (POST /v1/baskets/quote).\n\nThe client picks the store (an ``st_`` token from /v1/stores or an\nobservation row \u2014 the ONLINE pseudo-store quotes like any other); the\nbackend prices the basket there, from real latest per-store offers.\nComparing stores is the client composing quotes, one store per request.",
+        "properties": {
+          "items": {
+            "description": "Basket lines, keyed by product_id or gtin.",
+            "items": {
+              "$ref": "#/components/schemas/BasketItem"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "store_id": {
+            "description": "The store to quote, by ``st_`` token.",
+            "pattern": "^st_[0-9a-f]{32}$",
+            "title": "Store Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "items"
+        ],
+        "title": "BasketQuoteRequest",
+        "type": "object"
+      },
+      "BasketQuoteResponse": {
+        "description": "One basket priced at one store (POST /v1/baskets/quote).\n\n``total`` sums the found lines only \u2014 it is partial whenever\n``missing_items`` is non-empty, visible by construction.\n``unmatched_items`` is computed once: keys that resolve to no approved\nproduct anywhere (unknown ids, invalid or store-assigned GTINs). Keys\nthat resolve somewhere but lack a current offer at this store ride\n``missing_items`` \u2014 a per-item miss is never silently dropped.\n``currency`` is the lines' currency and stays ``None`` when nothing was\nfound. Compare stores by quoting each: same basket, same rules.",
+        "examples": [
+          {
+            "city": "Paris",
+            "currency": "EUR",
+            "items_found": 3,
+            "lines": [
+              {
+                "gtin": "04006381333931",
+                "name": "P\u00e2tes Barilla Fusilli 500g",
+                "observed_at": "2026-10-07T06:12:00Z",
+                "price": 1.19,
+                "product_id": "rp_550e8400e29b41d4a8b2c3d1e9f7a6c8",
+                "qty": 2,
+                "unit_price": 2.38,
+                "unit_price_uom": "kg"
+              }
+            ],
+            "missing_items": [
+              {
+                "gtin": "01234567890128",
+                "qty": 1
+              }
+            ],
+            "retailer_slug": "carrefour-fr",
+            "store_id": "st_01a0144a41fc7fcba462fffa45cd23a1",
+            "store_name": "Carrefour Paris 11e",
+            "total": 14.37,
+            "unmatched_items": [
+              {
+                "product_id": "rp_550e8400e29b41d4a8b2c3d1e9f7a6c8",
+                "qty": 1
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "items_found": {
+            "title": "Items Found",
+            "type": "integer"
+          },
+          "lines": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BasketLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "missing_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BasketItemRef"
+            },
+            "title": "Missing Items",
+            "type": "array"
+          },
+          "retailer_slug": {
+            "title": "Retailer Slug",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Name"
+          },
+          "total": {
+            "title": "Total",
+            "type": "number"
+          },
+          "unmatched_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BasketItemRef"
+            },
+            "title": "Unmatched Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "store_id",
+          "retailer_slug",
+          "total",
+          "items_found"
+        ],
+        "title": "BasketQuoteResponse",
+        "type": "object"
+      },
       "CategoriesResponse": {
         "description": "The full category vocabulary (GET /v1/categories, public).",
         "properties": {
@@ -277,6 +569,10 @@
             "title": "Name",
             "type": "string"
           },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
           "window_resets_at": {
             "anyOf": [
               {
@@ -292,6 +588,7 @@
         "required": [
           "name",
           "email",
+          "plan",
           "monthly_credit_cap",
           "credits_remaining"
         ],
@@ -299,7 +596,7 @@
         "type": "object"
       },
       "PriceHistoryResponse": {
-        "description": "Aggregated price history for one retailer product over a date range.\n\n``id`` is the product's opaque public identifier (``rp_<hex>``, the same\ntoken a :class:`SearchHit` carries). Stats are pooled across every store\ncarrying the product; ``store_count`` tells the caller how many stores\ncontributed. ``change``/`change_pct`` are ``last - first`` relative to the\nfirst observation in the window. All stats fields are ``None`` when the\nproduct has no observations in range.",
+        "description": "Aggregated price history for one retailer product over a date range.\n\n``id`` is the product's opaque public identifier (``rp_<hex>``, the same\ntoken a :class:`SearchHit` carries). Stats pool every store carrying the\nproduct (cross-store) unless the request scoped them with ``store_id`` \u2014\n``store_count`` tells how many stores contributed either way.\n``change``/`change_pct`` are ``last - first`` relative to the\nfirst observation in the window. All stats fields are ``None`` when the\nproduct has no observations in range. ``store_id``/``store_name`` echo the\nscope on store-scoped requests and stay ``None`` on the pooled default, so\na scoped result can never be misread as pooled.",
         "examples": [
           {
             "avg_price": 3.83,
@@ -476,6 +773,30 @@
             ],
             "title": "Store Count"
           },
+          "store_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Echoed ``st_`` token when the request scoped stats to one store.",
+            "title": "Store Id"
+          },
+          "store_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the scoping store; ``None`` on pooled (default) requests.",
+            "title": "Store Name"
+          },
           "to_date": {
             "format": "date",
             "title": "To Date",
@@ -567,13 +888,13 @@
         "type": "object"
       },
       "PriceObservationsResponse": {
-        "description": "Raw price observations for one product over a date range, paginated.\n\nOrdered by ``observed_at`` ascending (tiebreak: store). Same pagination\nshape as ``SearchResponse``: ``found`` is the total match count for the\nwindow, not the page size.",
+        "description": "One opaque-keyset page of raw observations for a product/date window.\n\nOrdered by ``(observed_at, store_id, id)`` ascending. ``limit`` echoes the\nrequested page size and ``next_cursor`` is null on the terminal page; the\nfirst-page high-watermark excludes later inserts from the walk. Every row\ncarries its observing store's token, so the pooled default stays\nself-describing; ``store_id``/``store_name`` echo the scope when the\nrequest was narrowed with ``store_id``.",
         "examples": [
           {
             "brand": "Lindt",
-            "found": 12,
             "from_date": "2026-01-01",
             "id": "rp_01a0144a41fc7fcba462fffa45cd23a1",
+            "limit": 100,
             "name": "Lindt Excellence Fleur de Sel",
             "observations": [
               {
@@ -587,8 +908,6 @@
                 "unit_price_uom": "kg"
               }
             ],
-            "page": 1,
-            "page_size": 100,
             "retailer_slug": "billa-at",
             "to_date": "2026-08-18"
           }
@@ -605,10 +924,6 @@
             ],
             "title": "Brand"
           },
-          "found": {
-            "title": "Found",
-            "type": "integer"
-          },
           "from_date": {
             "format": "date",
             "title": "From Date",
@@ -618,9 +933,24 @@
             "title": "Id",
             "type": "string"
           },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "observations": {
             "items": {
@@ -629,17 +959,33 @@
             "title": "Observations",
             "type": "array"
           },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "page_size": {
-            "title": "Page Size",
-            "type": "integer"
-          },
           "retailer_slug": {
             "title": "Retailer Slug",
             "type": "string"
+          },
+          "store_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Echoed ``st_`` token when the request scoped rows to one store.",
+            "title": "Store Id"
+          },
+          "store_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the scoping store; ``None`` on pooled (default) requests.",
+            "title": "Store Name"
           },
           "to_date": {
             "format": "date",
@@ -653,12 +999,67 @@
           "retailer_slug",
           "from_date",
           "to_date",
-          "found",
-          "page",
-          "page_size",
+          "limit",
           "observations"
         ],
         "title": "PriceObservationsResponse",
+        "type": "object"
+      },
+      "ProductsListResponse": {
+        "description": "One keyset page of the product catalog (GET /v1/products).\n\nItems are in stable id order \u2014 an enumeration walks ``next_cursor`` until\n``None``. The walk is bound by a high-watermark captured on the first\npage, so rows inserted above it never join it. Deletes and classification\nor filter updates can still leave gaps or duplicates under READ COMMITTED\n\u2014 this is the documented non-serializable contract, not a snapshot.\n``limit`` echoes the\nrequested page size; it is deliberately NOT bound into the cursor scope,\nso clients may change page size mid-walk. Freshness is live PostgreSQL,\nso the catalog may run slightly ahead of the search index between\nreingests.",
+        "examples": [
+          {
+            "items": [
+              {
+                "brand": "Lindt",
+                "chain_slug": "billa",
+                "country_code": "AT",
+                "currency": "EUR",
+                "id": "rp_01a0144a41fc7fcba462fffa45cd23a1",
+                "latest_observed_at": "2026-08-18T09:57:59Z",
+                "latest_price": 3.79,
+                "latest_unit_price": 37.9,
+                "latest_unit_price_uom": "kg",
+                "name": "Lindt Excellence Fleur de Sel",
+                "quantity_unit": "g",
+                "quantity_value": 100.0,
+                "retailer_slug": "billa-at",
+                "store_cities": [],
+                "tags": []
+              }
+            ],
+            "limit": 100
+          }
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "limit",
+          "items"
+        ],
+        "title": "ProductsListResponse",
         "type": "object"
       },
       "SearchHit": {
@@ -773,6 +1174,7 @@
                 "type": "null"
               }
             ],
+            "description": "Cross-store floor: the cheapest latest offer across every store carrying the product \u2014 a \"from\" price. Exact for nationally priced retailers; possibly from a distant store where retailers price per location. For one store's real price, scope GET /v1/prices/{product_id} with store_id, or POST /v1/baskets/quote with store_id (per-line observed_at included).",
             "title": "Latest Price"
           },
           "latest_unit_price": {
@@ -784,6 +1186,7 @@
                 "type": "null"
               }
             ],
+            "description": "Price per canonical unit (kg, l, or piece), computed as latest_price divided by the pack size (quantity_value); falls back to the retailer-reported comparison price, basis-normalized, when the pack size is unknown.",
             "title": "Latest Unit Price"
           },
           "latest_unit_price_uom": {
@@ -795,6 +1198,7 @@
                 "type": "null"
               }
             ],
+            "description": "Unit latest_unit_price is stated in (kg, l, or piece).",
             "title": "Latest Unit Price Uom"
           },
           "name": {
@@ -865,6 +1269,7 @@
         "type": "object"
       },
       "SearchResponse": {
+        "description": "One page of a bounded, prepaid materialized search walk.\n\n``next_cursor`` is null exactly when no prepaid rows remain. The wire does\nnot distinguish match exhaustion from reaching the purchased ``window``:\nwhen the original match count equals that window, a cap stop is inherently\nambiguous and clients must not claim global result exhaustion.",
         "examples": [
           {
             "facets": [
@@ -878,7 +1283,6 @@
                 "field": "retailer_slug"
               }
             ],
-            "found": 1,
             "hits": [
               {
                 "brand": "Lindt",
@@ -898,8 +1302,7 @@
                 "tags": []
               }
             ],
-            "page": 1,
-            "page_size": 24,
+            "limit": 24,
             "query": "chocolate"
           }
         ],
@@ -911,10 +1314,6 @@
             "title": "Facets",
             "type": "array"
           },
-          "found": {
-            "title": "Found",
-            "type": "integer"
-          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/SearchHit"
@@ -922,13 +1321,20 @@
             "title": "Hits",
             "type": "array"
           },
-          "page": {
-            "title": "Page",
+          "limit": {
+            "title": "Limit",
             "type": "integer"
           },
-          "page_size": {
-            "title": "Page Size",
-            "type": "integer"
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "query": {
             "title": "Query",
@@ -937,13 +1343,169 @@
         },
         "required": [
           "query",
-          "found",
-          "page",
-          "page_size",
+          "limit",
           "hits",
           "facets"
         ],
         "title": "SearchResponse",
+        "type": "object"
+      },
+      "StoreHit": {
+        "description": "One physical store from a retailer's directory.\n\n``id`` is the store's opaque public token (``st_<hex>``); coordinates are\nWGS-84 decimal degrees. ``distance_km`` is only set on near queries.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "chain_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Slug"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Km"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code"
+          },
+          "retailer_slug": {
+            "title": "Retailer Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "retailer_slug"
+        ],
+        "title": "StoreHit",
+        "type": "object"
+      },
+      "StoresResponse": {
+        "description": "One opaque-keyset page of the physical-store directory.\n\nDefault walks order by ``(retailer_slug, id)``; near walks order by the\nsix-decimal distance key and id while displaying ``distance_km`` rounded\nto three decimals. ``limit`` echoes the requested page size and\n``next_cursor`` is null on the terminal page.",
+        "examples": [
+          {
+            "limit": 100,
+            "stores": [
+              {
+                "address": "Landstra\u00dfer Hauptstra\u00dfe 1b",
+                "chain_slug": "billa",
+                "city": "Wien",
+                "id": "st_01a0144a41fc7fcba462fffa45cd23a1",
+                "lat": 48.198,
+                "lon": 16.389,
+                "name": "BILLA Wien Mitte",
+                "postal_code": "1030",
+                "retailer_slug": "billa-at"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "stores": {
+            "items": {
+              "$ref": "#/components/schemas/StoreHit"
+            },
+            "title": "Stores",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "stores"
+        ],
+        "title": "StoresResponse",
         "type": "object"
       },
       "TagEntry": {
@@ -1008,7 +1570,7 @@
     }
   },
   "info": {
-    "description": "Product & price search across EU grocery retailers. All endpoints are GET-only, mounted under `/v1`.\n\n**Authentication.** Every route except `/health`, `/v1/coverage`, `/v1/categories`, and `/v1/tags` requires an `X-API-Key` header (fail-closed: a missing, invalid, or revoked key is rejected with `401`). Every error body carries a stable `error.code` token to branch on \u2014 never the message.\n\n**Credits & limits.** Each key has a monthly credit cap (default 10,000; per-consumer overrides exist) replenished on a rolling 30-day window. Successful billed responses carry `X-Credits-Remaining`; `GET /v1/me` returns the live balance and window reset, free of charge. Bursts are throttled per key at 300 requests/minute by default (per-key overrides apply; the shared free key is limited per client IP). Exceeding the window gets `429` with `Retry-After` and `X-RateLimit-Remaining` \u2014 and never burns a credit.\n\nPer-endpoint credit costs:\n\n| Endpoint | Credits |\n|---|---|\n| `/health` | 0 |\n| `/v1/me` | 0 |\n| `/v1/prices/{product_id}` | 1 |\n| `/v1/prices/{product_id}/observations` | 1 |\n| `/v1/products/{product_id}` | 1 |\n| `/v1/search` | 1 |",
+    "description": "Product & price search across EU grocery retailers. All endpoints are mounted under `/v1`; all are GET reads except the basket quote, a POST.\n\n**Authentication.** Every route except `/health`, `/v1/coverage`, `/v1/categories`, and `/v1/tags` requires an `X-API-Key` header (fail-closed: a missing, invalid, or revoked key is rejected with `401`). Every error body carries a stable `error.code` token to branch on \u2014 never the message.\n\n**Credits & limits.** Each key has a monthly credit cap (default 1,500; per-consumer overrides exist) replenished on a rolling 30-day window. Successful billed responses carry `X-Credits-Remaining`; `GET /v1/me` returns the live balance and window reset, free of charge, using the current billing authority. Public balances are clamped at zero; raw negative balances remain available to reconciliation. During a billing cutover, `/v1/me` can return `503 cutover_lock_timeout` with `Retry-After`. Billed routes can also return `503` with `Retry-After` for paused charging, cutover locks, deferred rollovers, or settlement failures; billed responses document the applicable error codes. Bursts are throttled per key at 300 requests/minute by default (per-key overrides apply). Exceeding the window gets `429` with `Retry-After` and `X-RateLimit-Remaining` \u2014 and never burns a credit.\n\nPer-endpoint credit costs:\n\n| Endpoint | Credits |\n|---|---|\n| `/health` | 0 |\n| `/v1/baskets/quote` | 5 |\n| `/v1/me` | 0 |\n| `/v1/prices/{product_id}` | 2 |\n| `/v1/prices/{product_id}/observations` | 50 |\n| `/v1/products` | 50 |\n| `/v1/products/{product_id}` | 2 |\n| `/v1/search` | 10\u2013250 (new walk: flat 10 through 24 rows, then 0.5 credits per window row; default window 100 costs 50; maximum window 500 costs 250; valid continuations and retries cost 0) |\n| `/v1/stores` | 0 |\n\n**Plans.** Credits meter volume; plans gate *acts*: some endpoints (bulk catalog enumeration, raw price observations) and deeper history windows require a paid plan \u2014 a `403` names the required plan, and `GET /v1/me` returns yours.",
     "title": "mealcp search API",
     "version": "0.1.0"
   },
@@ -1036,6 +1598,179 @@
         "summary": "Health",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/v1/baskets/quote": {
+      "post": {
+        "description": "Price a basket at one specific store, from live per-store offers.\n\nThe response carries the found lines (with the offer's ``observed_at`` \u2014\nstaleness is always visible; a quoted price is not a stocked item), a\n``total`` over the found lines only (partial when ``missing_items`` is\nnon-empty, visible by construction), and the misses. Keys that resolve\nto no approved product anywhere ride ``unmatched_items``. Compare stores\nby quoting each \u2014 same basket, same rules.\n\nCredits: a flat charge per quote (see the credit table in the API\ndescription); requires a paid plan.",
+        "operationId": "basket_quote",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BasketQuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Credits-Remaining": {
+                "description": "Credits left in the current monthly window after this request; adapt usage as this approaches 0 (see GET /v1/me).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Per-key requests/minute limit (on successful responses and 429).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests left in the current rate-limit window; present on successful responses and on 429 (always 0 there) so clients can self-pace.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Semantic basket error: an item carrying both (or neither of) 'product_id' and 'gtin'."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing, invalid, or revoked X-API-Key."
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Monthly credit cap exhausted; replenishes at window reset.",
+            "headers": {
+              "X-Credits-Remaining": {
+                "description": "Credits left in the current monthly window after this request; adapt usage as this approaches 0 (see GET /v1/me).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Act not included in your plan \u2014 see GET /v1/me for your plan and the upgrade path."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown store id."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Per-key rate limit exceeded; retry after the window resets.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate-limit window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Per-key requests/minute limit (on successful responses and 429).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests left in the current rate-limit window; present on successful responses and on 429 (always 0 there) so clients can self-pace.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Billing request rejected with `charging_paused`, `cutover_lock_timeout`, `rollover_deferred`, or `settlement_failed`; retry after the indicated delay. The first three create no new hold or decrement for the rejected request. `settlement_failed` leaves that request's hold PENDING for reconciliation and logs zero analytics cost.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the billing 503 variants named in the response description; omitted for other 503 causes.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Basket Quote",
+        "tags": [
+          "baskets"
         ]
       }
     },
@@ -1085,7 +1820,7 @@
     },
     "/v1/me": {
       "get": {
-        "description": "The current consumer's identity, cap, and live credit balance.",
+        "description": "The current consumer's identity, plan, cap, and live credit balance.",
         "operationId": "me",
         "responses": {
           "200": {
@@ -1151,6 +1886,24 @@
                 }
               }
             }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`cutover_lock_timeout`: the billing cutover lock could not be acquired before the bounded wait elapsed; retry after the documented delay.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the billing cutover lock can be retried.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1166,7 +1919,7 @@
     },
     "/v1/prices/{product_id}": {
       "get": {
-        "description": "Aggregated price-history stats for one product over a date range.",
+        "description": "Aggregated price-history stats for one product over a date range.\n\nStats (min/max/avg/first/last) are cross-store by default \u2014 pooled over\nevery store carrying the product, with ``store_count`` showing how many\ncontributed. Pass ``store_id`` to scope them to one store; the response\nechoes the scope so it can't be misread as pooled.",
         "operationId": "price_history",
         "parameters": [
           {
@@ -1219,6 +1972,28 @@
                 "2026-08-18"
               ],
               "title": "To"
+            }
+          },
+          {
+            "description": "Scope the stats to one store (``st_`` token, from /v1/stores or an observation row). Without it, stats pool every store carrying the product; a well-formed but unknown token is a 404.",
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^st_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope the stats to one store (``st_`` token, from /v1/stores or an observation row). Without it, stats pool every store carrying the product; a well-formed but unknown token is a 404.",
+              "examples": [
+                "st_01a0144a41fc7fcba462fffa45cd23a1"
+              ],
+              "title": "Store Id"
             }
           }
         ],
@@ -1291,6 +2066,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Act not included in your plan \u2014 see GET /v1/me for your plan and the upgrade path."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1299,7 +2084,7 @@
                 }
               }
             },
-            "description": "Unknown product id."
+            "description": "Unknown product or store id."
           },
           "422": {
             "content": {
@@ -1340,6 +2125,24 @@
                 }
               }
             }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Billing request rejected with `charging_paused`, `cutover_lock_timeout`, `rollover_deferred`, or `settlement_failed`; retry after the indicated delay. The first three create no new hold or decrement for the rejected request. `settlement_failed` leaves that request's hold PENDING for reconciliation and logs zero analytics cost.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the billing 503 variants named in the response description; omitted for other 503 causes.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1355,7 +2158,7 @@
     },
     "/v1/prices/{product_id}/observations": {
       "get": {
-        "description": "Raw price observations for one product over a date range, paginated.",
+        "description": "Raw price observations for one product over a date range, paginated.\n\nRows carry the observing store's token, so the pooled default stays\nself-describing; pass ``store_id`` to narrow the window to one store (the\nresponse echoes the scope). The classifier runs inside the handler, after\nthe charge dependency, so semantic cursor errors retain the billed-route\nmatrix and malformed wire errors remain validation 422s.",
         "operationId": "price_observations",
         "parameters": [
           {
@@ -1411,30 +2214,58 @@
             }
           },
           {
-            "description": "1-based page number. Default 1.",
+            "description": "Scope the stats to one store (``st_`` token, from /v1/stores or an observation row). Without it, stats pool every store carrying the product; a well-formed but unknown token is a 404.",
             "in": "query",
-            "name": "page",
+            "name": "store_id",
             "required": false,
             "schema": {
-              "default": 1,
-              "description": "1-based page number. Default 1.",
+              "anyOf": [
+                {
+                  "pattern": "^st_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope the stats to one store (``st_`` token, from /v1/stores or an observation row). Without it, stats pool every store carrying the product; a well-formed but unknown token is a 404.",
+              "examples": [
+                "st_01a0144a41fc7fcba462fffa45cd23a1"
+              ],
+              "title": "Store Id"
+            }
+          },
+          {
+            "description": "Items per page. Default 100, max 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Items per page. Default 100, max 100.",
+              "maximum": 100,
               "minimum": 1,
-              "title": "Page",
+              "title": "Limit",
               "type": "integer"
             }
           },
           {
-            "description": "Observations per page. Default 100, max 100.",
+            "description": "Opaque continuation token from a prior response's next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors; the pattern is documentation only.",
             "in": "query",
-            "name": "page_size",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 100,
-              "description": "Observations per page. Default 100, max 100.",
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Page Size",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque continuation token from a prior response's next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors; the pattern is documentation only.",
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "title": "Cursor"
             }
           }
         ],
@@ -1477,7 +2308,7 @@
                 }
               }
             },
-            "description": "Semantic range error: 'to' precedes 'from'."
+            "description": "Semantic request/cursor error: legacy pagination or cursors; unknown, expired, or scope-mismatched cursors; or an invalid range/window. Malformed cursor wire patterns are validation 422 instead."
           },
           "401": {
             "content": {
@@ -1507,6 +2338,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Act not included in your plan \u2014 see GET /v1/me for your plan and the upgrade path."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1515,7 +2356,7 @@
                 }
               }
             },
-            "description": "Unknown product id."
+            "description": "Unknown product or store id."
           },
           "422": {
             "content": {
@@ -1556,6 +2397,24 @@
                 }
               }
             }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Billing request rejected with `charging_paused`, `cutover_lock_timeout`, `rollover_deferred`, or `settlement_failed`; retry after the indicated delay. The first three create no new hold or decrement for the rejected request. `settlement_failed` leaves that request's hold PENDING for reconciliation and logs zero analytics cost.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the billing 503 variants named in the response description; omitted for other 503 causes.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1569,9 +2428,267 @@
         ]
       }
     },
+    "/v1/products": {
+      "get": {
+        "description": "Enumerate the indexed product catalog, cursor-paginated in stable id order.\n\nThe classifier calls run INSIDE the handler \u2014 after the charge dependency\n\u2014 so legacy/malformed outcomes land in the semantic-400 / validation-422\nbuckets of the approved matrix (charged on this billed route), and a 402\nstill wins when the balance is insufficient.",
+        "operationId": "products",
+        "parameters": [
+          {
+            "description": "ISO 3166-1 alpha-2, e.g. HU",
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2,
+                  "minLength": 2,
+                  "pattern": "^[A-Z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO 3166-1 alpha-2, e.g. HU",
+              "examples": [
+                "HU"
+              ],
+              "title": "Country"
+            }
+          },
+          {
+            "description": "Retailer slug; valid tokens appear in the 'retailer_slug' facet counts of any search response.",
+            "in": "query",
+            "name": "retailer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Retailer slug; valid tokens appear in the 'retailer_slug' facet counts of any search response.",
+              "examples": [
+                "auchan-hu"
+              ],
+              "title": "Retailer"
+            }
+          },
+          {
+            "description": "Category slug at any level (matches the whole subtree); valid tokens appear in GET /v1/categories.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Category slug at any level (matches the whole subtree); valid tokens appear in GET /v1/categories.",
+              "examples": [
+                "fresh-produce"
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Items per page. Default 100, max 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Items per page. Default 100, max 100.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque continuation token from a prior response's next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors; the pattern is documentation only.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque continuation token from a prior response's next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors; the pattern is documentation only.",
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Credits-Remaining": {
+                "description": "Credits left in the current monthly window after this request; adapt usage as this approaches 0 (see GET /v1/me).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Per-key requests/minute limit (on successful responses and 429).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests left in the current rate-limit window; present on successful responses and on 429 (always 0 there) so clients can self-pace.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Semantic request/cursor error: legacy pagination or cursors; unknown, expired, or scope-mismatched cursors; or an invalid range/window. Malformed cursor wire patterns are validation 422 instead."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing, invalid, or revoked X-API-Key."
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Monthly credit cap exhausted; replenishes at window reset.",
+            "headers": {
+              "X-Credits-Remaining": {
+                "description": "Credits left in the current monthly window after this request; adapt usage as this approaches 0 (see GET /v1/me).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Act not included in your plan \u2014 see GET /v1/me for your plan and the upgrade path."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Per-key rate limit exceeded; retry after the window resets.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate-limit window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Per-key requests/minute limit (on successful responses and 429).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests left in the current rate-limit window; present on successful responses and on 429 (always 0 there) so clients can self-pace.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Billing request rejected with `charging_paused`, `cutover_lock_timeout`, `rollover_deferred`, or `settlement_failed`; retry after the indicated delay. The first three create no new hold or decrement for the rejected request. `settlement_failed` leaves that request's hold PENDING for reconciliation and logs zero analytics cost.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the billing 503 variants named in the response description; omitted for other 503 causes.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Products",
+        "tags": [
+          "products"
+        ]
+      }
+    },
     "/v1/products/{product_id}": {
       "get": {
-        "description": "One product by id, in the search-hit shape.",
+        "description": "One product by id, in the search-hit shape (live PG, like the list).",
         "operationId": "product",
         "parameters": [
           {
@@ -1649,6 +2766,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Act not included in your plan \u2014 see GET /v1/me for your plan and the upgrade path."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1707,7 +2834,15 @@
                 }
               }
             },
-            "description": "Search backend temporarily unavailable; retry later."
+            "description": "Billing request rejected with `charging_paused`, `cutover_lock_timeout`, `rollover_deferred`, or `settlement_failed`; retry after the indicated delay. The first three create no new hold or decrement for the rejected request. `settlement_failed` leaves that request's hold PENDING for reconciliation and logs zero analytics cost.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the billing 503 variants named in the response description; omitted for other 503 causes.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1723,20 +2858,20 @@
     },
     "/v1/search": {
       "get": {
-        "description": "Keyword search across the product catalog with faceted filtering.",
+        "description": "Return one page of a bounded materialized walk, without live OFFSET.",
         "operationId": "search",
         "parameters": [
           {
-            "description": "Free-text query; empty returns all (sorted).",
+            "description": "Free-text query, at least 2 characters; use /v1/products to enumerate.",
             "in": "query",
             "name": "q",
-            "required": false,
+            "required": true,
             "schema": {
-              "default": "",
-              "description": "Free-text query; empty returns all (sorted).",
+              "description": "Free-text query, at least 2 characters; use /v1/products to enumerate.",
               "examples": [
                 "chocolate"
               ],
+              "minLength": 2,
               "title": "Q",
               "type": "string"
             }
@@ -1766,7 +2901,7 @@
             }
           },
           {
-            "description": "Retailer slug; valid tokens appear in the 'retailer_slug' facet counts of any search response.",
+            "description": "Retailer slug from the retailer_slug facet.",
             "in": "query",
             "name": "retailer",
             "required": false,
@@ -1781,7 +2916,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Retailer slug; valid tokens appear in the 'retailer_slug' facet counts of any search response.",
+              "description": "Retailer slug from the retailer_slug facet.",
               "examples": [
                 "auchan-hu"
               ],
@@ -1789,7 +2924,7 @@
             }
           },
           {
-            "description": "Store-chain slug; valid tokens appear in the 'chain_slug' facet counts of any search response.",
+            "description": "Store-chain slug from the chain_slug facet.",
             "in": "query",
             "name": "chain",
             "required": false,
@@ -1804,7 +2939,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Store-chain slug; valid tokens appear in the 'chain_slug' facet counts of any search response.",
+              "description": "Store-chain slug from the chain_slug facet.",
               "examples": [
                 "tesco"
               ],
@@ -1812,7 +2947,7 @@
             }
           },
           {
-            "description": "Brand token; valid tokens appear in the 'brand' facet counts of any search response.",
+            "description": "Brand token from the brand facet.",
             "in": "query",
             "name": "brand",
             "required": false,
@@ -1827,7 +2962,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Brand token; valid tokens appear in the 'brand' facet counts of any search response.",
+              "description": "Brand token from the brand facet.",
               "examples": [
                 "Lindt"
               ],
@@ -1835,7 +2970,7 @@
             }
           },
           {
-            "description": "Tag slug from the managed vocabulary (browse GET /v1/tags) or the 'tags' facet counts of any search response.",
+            "description": "Managed tag slug or a value from the tags facet.",
             "in": "query",
             "name": "tag",
             "required": false,
@@ -1850,7 +2985,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Tag slug from the managed vocabulary (browse GET /v1/tags) or the 'tags' facet counts of any search response.",
+              "description": "Managed tag slug or a value from the tags facet.",
               "examples": [
                 "bio"
               ],
@@ -1858,7 +2993,7 @@
             }
           },
           {
-            "description": "Category slug at any level (L1/L2/L3; leaf slugs are parent-namespaced, e.g. vegetables/potatoes); matches the whole subtree. Valid tokens appear in the 'category_slug'/'category_path' facet counts or GET /v1/categories.",
+            "description": "Category slug at any level; matches the whole subtree.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -1873,7 +3008,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Category slug at any level (L1/L2/L3; leaf slugs are parent-namespaced, e.g. vegetables/potatoes); matches the whole subtree. Valid tokens appear in the 'category_slug'/'category_path' facet counts or GET /v1/categories.",
+              "description": "Category slug at any level; matches the whole subtree.",
               "examples": [
                 "fresh-produce",
                 "cheese/blue"
@@ -1882,7 +3017,7 @@
             }
           },
           {
-            "description": "Store city exactly as indexed (keep diacritics); valid tokens appear in the 'store_cities' facet counts of any search response.",
+            "description": "Store city exactly as indexed.",
             "in": "query",
             "name": "city",
             "required": false,
@@ -1897,7 +3032,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Store city exactly as indexed (keep diacritics); valid tokens appear in the 'store_cities' facet counts of any search response.",
+              "description": "Store city exactly as indexed.",
               "examples": [
                 "Budapest"
               ],
@@ -1927,7 +3062,7 @@
             }
           },
           {
-            "description": "Inclusive lower bound on latest_price, in each hit's native currency \u2014 pair with currency= for a meaningful comparison.",
+            "description": "Inclusive lower bound on latest_price in native currency.",
             "in": "query",
             "name": "min_price",
             "required": false,
@@ -1941,12 +3076,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Inclusive lower bound on latest_price, in each hit's native currency \u2014 pair with currency= for a meaningful comparison.",
+              "description": "Inclusive lower bound on latest_price in native currency.",
               "title": "Min Price"
             }
           },
           {
-            "description": "Inclusive upper bound on latest_price; must not be below min_price (400).",
+            "description": "Inclusive upper bound on latest_price; must not be below min_price.",
             "in": "query",
             "name": "max_price",
             "required": false,
@@ -1960,12 +3095,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Inclusive upper bound on latest_price; must not be below min_price (400).",
+              "description": "Inclusive upper bound on latest_price; must not be below min_price.",
               "title": "Max Price"
             }
           },
           {
-            "description": "Stable sort token: relevance, newest, oldest, price_asc, price_desc, unit_price_asc, unit_price_desc. Engine sort expressions are not accepted.",
+            "description": "Stable sort token; engine sort expressions are not accepted.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -1987,7 +3122,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Stable sort token: relevance, newest, oldest, price_asc, price_desc, unit_price_asc, unit_price_desc. Engine sort expressions are not accepted.",
+              "description": "Stable sort token; engine sort expressions are not accepted.",
               "examples": [
                 "unit_price_asc"
               ],
@@ -1995,30 +3130,50 @@
             }
           },
           {
-            "description": "1-based page number. Default 1.",
+            "description": "Hits per page. Default 24, max 100; not bound into cursor scope.",
             "in": "query",
-            "name": "page",
+            "name": "limit",
             "required": false,
             "schema": {
-              "default": 1,
-              "description": "1-based page number. Default 1.",
+              "default": 24,
+              "description": "Hits per page. Default 24, max 100; not bound into cursor scope.",
+              "maximum": 100,
               "minimum": 1,
-              "title": "Page",
+              "title": "Limit",
               "type": "integer"
             }
           },
           {
-            "description": "Hits per page. Default 24, max 100.",
+            "description": "Prepaid materialized rows. Default 100; free plan cap 100, paid cap 500. Bound into cursor scope and charged up front.",
             "in": "query",
-            "name": "page_size",
+            "name": "window",
             "required": false,
             "schema": {
-              "default": 24,
-              "description": "Hits per page. Default 24, max 100.",
-              "maximum": 100,
+              "default": 100,
+              "description": "Prepaid materialized rows. Default 100; free plan cap 100, paid cap 500. Bound into cursor scope and charged up front.",
+              "maximum": 500,
               "minimum": 1,
-              "title": "Page Size",
+              "title": "Window",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque continuation token from next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque continuation token from next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors.",
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "title": "Cursor"
             }
           }
         ],
@@ -2061,7 +3216,7 @@
                 }
               }
             },
-            "description": "Semantic range error: 'min_price' exceeds 'max_price'."
+            "description": "Semantic request/cursor error: legacy pagination or cursors; unknown, expired, or scope-mismatched cursors; or an invalid range/window. Malformed cursor wire patterns are validation 422 instead."
           },
           "401": {
             "content": {
@@ -2090,6 +3245,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Act not included in your plan \u2014 see GET /v1/me for your plan and the upgrade path."
           },
           "422": {
             "content": {
@@ -2139,7 +3304,15 @@
                 }
               }
             },
-            "description": "Search backend temporarily unavailable; retry later."
+            "description": "Search backend temporarily unavailable; retry later. Search-backend failures use `service_unavailable`. Billing request rejected with `charging_paused`, `cutover_lock_timeout`, `rollover_deferred`, or `settlement_failed`; retry after the indicated delay. The first three create no new hold or decrement for the rejected request. `settlement_failed` leaves that request's hold PENDING for reconciliation and logs zero analytics cost.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying the billing 503 variants named in the response description; omitted for other 503 causes.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2150,6 +3323,238 @@
         "summary": "Search",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/v1/stores": {
+      "get": {
+        "description": "Physical store locations per retailer (no per-store pricing).\n\nThis route is authenticated but free. Legacy params/tokens and unknown or\nscope-mismatched cursors are semantic 400s; malformed wire tokens are 422;\nnone creates a charge or an X-Credits-Remaining header.",
+        "operationId": "stores",
+        "parameters": [
+          {
+            "description": "Filter by retailer slug (e.g. ``billa-at``).",
+            "in": "query",
+            "name": "retailer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by retailer slug (e.g. ``billa-at``).",
+              "title": "Retailer"
+            }
+          },
+          {
+            "description": "Filter by ISO 3166-1 alpha-2 country code (e.g. ``AT``).",
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2,
+                  "minLength": 2,
+                  "pattern": "^[A-Z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by ISO 3166-1 alpha-2 country code (e.g. ``AT``).",
+              "title": "Country"
+            }
+          },
+          {
+            "description": "Filter by city name, case-insensitive (e.g. ``Wien``).",
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9 _-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by city name, case-insensitive (e.g. ``Wien``).",
+              "title": "City"
+            }
+          },
+          {
+            "description": "WGS-84 point as ``lat,lon`` (e.g. ``48.2082,16.3738``); orders and filters results within ``radius_km`` by great-circle distance.",
+            "in": "query",
+            "name": "near",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "WGS-84 point as ``lat,lon`` (e.g. ``48.2082,16.3738``); orders and filters results within ``radius_km`` by great-circle distance.",
+              "examples": [
+                "48.2082,16.3738"
+              ],
+              "title": "Near"
+            }
+          },
+          {
+            "description": "Near-query radius in km. Default 10.",
+            "in": "query",
+            "name": "radius_km",
+            "required": false,
+            "schema": {
+              "default": 10.0,
+              "description": "Near-query radius in km. Default 10.",
+              "maximum": 500,
+              "minimum": 0.1,
+              "title": "Radius Km",
+              "type": "number"
+            }
+          },
+          {
+            "description": "Items per page. Default 100, max 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Items per page. Default 100, max 100.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque continuation token from a prior response's next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors; the pattern is documentation only.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque continuation token from a prior response's next_cursor; omit to start a new walk. The runtime classifier owns legacy and malformed token errors; the pattern is documentation only.",
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoresResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Per-key requests/minute limit (on successful responses and 429).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests left in the current rate-limit window; present on successful responses and on 429 (always 0 there) so clients can self-pace.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Semantic request/cursor error: legacy pagination or cursors; unknown, expired, or scope-mismatched cursors; or an invalid range/window. Malformed cursor wire patterns are validation 422 instead."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing, invalid, or revoked X-API-Key."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Per-key rate limit exceeded; retry after the window resets.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate-limit window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Per-key requests/minute limit (on successful responses and 429).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests left in the current rate-limit window; present on successful responses and on 429 (always 0 there) so clients can self-pace.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Stores",
+        "tags": [
+          "stores"
         ]
       }
     },
