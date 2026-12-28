@@ -39,7 +39,7 @@ def test_search_response_next_cursor_is_optional() -> None:
     assert SearchResponse.model_validate(payload).next_cursor is None
 
 
-def test_search_response_rejects_legacy_page_shape() -> None:
+def test_search_response_requires_limit_for_legacy_page_shape() -> None:
     legacy = {
         "query": "potatoes",
         "found": 0,
