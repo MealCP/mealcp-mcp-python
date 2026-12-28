@@ -105,9 +105,10 @@ not return 402 at zero balance. Unused prepaid rows are not refunded, and
 wall-clock TTL continues during a charging pause.
 
 Legacy params/tokens, invalid/expired/scope-mismatched cursors, `limit > window`,
-and other semantic 400s cost `search_cost(limit)`. Malformed new-cursor wire
-patterns are free 422s, plan downgrade is a free 403, and a charging pause is a
-free 503.
+and other semantic 400s cost `search_cost(limit)`. On the target PostgreSQL
+authority, malformed new-cursor wire patterns are free 422s, plan downgrade is
+a free 403, and a charging pause is a free 503. The transitional Redis authority
+could burn field-validation 422 and handler/backend 5xx outcomes instead.
 
 ## Errors
 
